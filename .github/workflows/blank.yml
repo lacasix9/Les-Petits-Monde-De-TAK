@@ -1,13 +1,19 @@
 name: Build APK Android
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   workflow_dispatch:
 jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Trouver le jeu
+        run: |
+          echo "Fichiers du dépôt :"; ls -la
+          IDX=$(find . -name index.html -not -path '*/node_modules/*' -not -path '*/www/*' | head -n 1)
+          if [ -z "$IDX" ]; then echo "::error::index.html introuvable : envoie tout le contenu du zip à la racine du dépôt"; exit 1; fi
+          echo "GAME_DIR=$(dirname "$IDX")" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -15,12 +21,22 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - run: npm install
-      - run: npm run build
-      - run: npx cap add android
-      - run: npx cap sync android
-      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - name: Préparer le projet Android
+        working-directory: ${{ env.GAME_DIR }}
+        run: |
+          if [ ! -f package.json ]; then echo '{"name":"petits-monde-de-tak","version":"1.0.0","private":true}' > package.json; fi
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          rm -rf www && mkdir www
+          for f in index.html sw.js css js minigames worlds characters audio assets; do
+            if [ -e "$f" ]; then cp -r "$f" www/; fi
+          done
+          echo '{"appId":"fr.tak.petitsmondes","appName":"Les Petits Monde de Tak","webDir":"www"}' > capacitor.config.json
+          if [ ! -d android ]; then npx cap add android; fi
+          npx cap sync android
+      - name: Construire l’APK
+        working-directory: ${{ env.GAME_DIR }}/android
+        run: chmod +x gradlew && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: petits-monde-de-tak-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.GAME_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
